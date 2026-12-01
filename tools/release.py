@@ -9,6 +9,7 @@ import re
 import subprocess
 import stat
 import struct
+import sys
 import zipfile
 import io
 
@@ -35,6 +36,36 @@ def metadata():
         raise ValueError("Unexpected application ID")
     values["tag"] = values["code"] + "-" + values["name"]
     return values
+
+
+def publication_status(tag, pages):
+    """Check gh api --paginate --slurp release history before any publication writes."""
+    pattern = r"([1-9][0-9]*)-([0-9]+(?:\.[0-9]+)+)"
+    version = re.fullmatch(pattern, tag)
+    if not version or int(version[1]) > 2147483647:
+        raise ValueError("Expected an int32 versionCode-versionName tag")
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise ValueError("Expected paginated GitHub releases")
+    releases = [item for page in pages for item in page]
+    if any(not isinstance(item, dict) or not isinstance(item.get("tag_name"), str)
+           or not isinstance(item.get("draft"), bool) for item in releases):
+        raise ValueError("Invalid GitHub release metadata")
+    current = [item for item in releases if item["tag_name"] == tag]
+    if len(current) > 1:
+        raise ValueError("Multiple releases use this tag")
+    if current and not current[0]["draft"]:
+        return "published"
+    for item in releases:
+        if item["draft"]:
+            continue
+        previous = re.fullmatch(pattern, item["tag_name"])
+        if not previous:
+            raise ValueError("Published release has an invalid version tag: " + item["tag_name"])
+        if int(version[1]) <= int(previous[1]):
+            raise ValueError("Increase versionCode above every published release")
+        if version[2] == previous[2]:
+            raise ValueError("Choose a versionName not used by a published release")
+    return "draft" if current else "new"
 
 
 def tool(name):
@@ -148,6 +179,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("metadata", help="Print the source-declared package, version and tag as JSON")
+    publication = commands.add_parser("publication-status", help="Check a tag against paginated release JSON on stdin")
+    publication.add_argument("tag")
     check = commands.add_parser("verify", help="Verify APK signature, identity and optional checksum")
     check.add_argument("apk", type=Path)
     check.add_argument("tag")
@@ -160,6 +193,8 @@ def main():
     try:
         if args.command == "metadata":
             print(json.dumps(metadata()))
+        elif args.command == "publication-status":
+            print(publication_status(args.tag, json.load(sys.stdin)))
         elif args.command == "verify-zygisk":
             print(verify_zygisk(args.archive, args.tag, args.checksum))
         else:

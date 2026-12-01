@@ -122,9 +122,21 @@ class ReleasePipelineTests(unittest.TestCase):
         for workflow in (source, distribution):
             self.assertIn("tools/release.py verify-zygisk", workflow)
             self.assertGreaterEqual(workflow.count("FlexibleEsimTransfer-Zygisk.zip.sha256"), 2)
-            self.assertLess(workflow.index("--draft=true"), workflow.index("gh release upload"))
+            self.assertLess(workflow.index("--draft\n"), workflow.index("gh release upload"))
             self.assertGreater(workflow.index("--draft=false"), workflow.index("gh release upload"))
+            self.assertIn("tools/release.py publication-status", workflow)
+            self.assertNotIn("--draft=true", workflow)
+            self.assertNotIn("force=true", workflow)
         self.assertNotIn("tools/build_zygisk.py", distribution)
+
+    def test_catalog_manifest_matches_the_module(self):
+        manifest = (release.ROOT / "module.yaml").read_text()
+        for line in ("schemaVersion: 1", "id: flexible_esim_transfer",
+                     "name: Flexible eSIM Transfer", "description: README.md",
+                     "  androidMinApi: 33", "  assetPattern: " + release.ZIP_NAME):
+            self.assertIn(line, manifest.splitlines())
+        self.assertTrue((release.ROOT / "README.md").is_file())
+        self.assertIn("minSdk 33", (release.ROOT / "app/build.gradle").read_text())
 
     def test_gradle_wrapper_and_distribution_are_pinned(self):
         wrapper = release.ROOT / "gradle/wrapper"

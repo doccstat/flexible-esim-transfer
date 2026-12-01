@@ -66,7 +66,7 @@ jobs:
             --checksum "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer.apk.sha256"
           python3 tools/release.py verify-zygisk "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip" "$tag" \
             --checksum "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip.sha256"
-      - name: Create or replace the matching listing release
+      - name: Publish the matching listing release
         env:
           GH_TOKEN: ${{ secrets.LSPOSED_RELEASE_TOKEN }}
         run: |
@@ -74,23 +74,22 @@ jobs:
           repo="$LISTING_REPOSITORY"
           tag=$(cat "$RUNNER_TEMP/release-tag")
           releases=$(gh api --paginate --slurp "repos/$repo/releases?per_page=100")
-          if jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length > 0' <<<"$releases" >/dev/null; then
-            gh release edit "$tag" --repo "$repo" --draft=true
-            gh release upload "$tag" --repo "$repo" --clobber \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer.apk" \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer.apk.sha256" \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip" \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip.sha256"
-            gh release edit "$tag" --repo "$repo" \
-              --title "$(cat "$RUNNER_TEMP/release-title")" \
-              --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --prerelease=false --latest
-          else
+          status=$(python3 tools/release.py publication-status "$tag" <<<"$releases")
+          if [ "$status" = published ]; then
+            echo "Release $tag is already published; leaving its assets and tag intact."
+            exit 0
+          fi
+          if [ "$status" = new ]; then
             gh release create "$tag" --repo "$repo" \
               --title "$(cat "$RUNNER_TEMP/release-title")" \
-              --notes-file "$RUNNER_TEMP/release-notes.md" --draft \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer.apk" \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer.apk.sha256" \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip" \
-              "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip.sha256"
-            gh release edit "$tag" --repo "$repo" --draft=false --prerelease=false --latest
+              --notes-file "$RUNNER_TEMP/release-notes.md" --draft
           fi
+          # Only unpublished drafts can have their uploads retried.
+          gh release upload "$tag" --repo "$repo" --clobber \
+            "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer.apk" \
+            "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer.apk.sha256" \
+            "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip" \
+            "$RUNNER_TEMP/verified-release/FlexibleEsimTransfer-Zygisk.zip.sha256"
+          gh release edit "$tag" --repo "$repo" \
+            --title "$(cat "$RUNNER_TEMP/release-title")" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --prerelease=false --latest

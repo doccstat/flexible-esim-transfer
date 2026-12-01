@@ -89,22 +89,37 @@ jobs:
           tag=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["tag"])' <<<"$metadata")
           version=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])' <<<"$metadata")
           releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")
-          if jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length > 0' <<<"$releases" >/dev/null; then
-            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=true
+          status=$(python3 tools/release.py publication-status "$tag" <<<"$releases")
+          if [ "$status" = published ]; then
+            echo "Release $tag is already published; leaving its assets and tag intact."
           else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "$version" --notes-file RELEASE_NOTES.md --draft
+            if [ "$status" = draft ]; then
+              target=$(jq -r --arg tag "$tag" '.[][] | select(.tag_name == $tag) | .target_commitish' <<<"$releases")
+              if [ "$target" != "$GITHUB_SHA" ]; then
+                echo 'The draft belongs to another commit. Bump the version; drafts are commit-pinned.' >&2
+                exit 1
+              fi
+            fi
+            refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
+            if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<<"$refs" >/dev/null; then
+              tag_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$tag" --jq .sha)
+              if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+                echo 'The tag belongs to another commit. Bump the version; tags are never moved.' >&2
+                exit 1
+              fi
+            else
+              gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
+            fi
+            if [ "$status" = new ]; then
+              gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --verify-tag \
+                --title "$version" --notes-file RELEASE_NOTES.md --draft
+            fi
+            # Only unpublished drafts can have their uploads retried.
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
+              dist/FlexibleEsimTransfer.apk dist/FlexibleEsimTransfer.apk.sha256 \
+              dist/FlexibleEsimTransfer-Zygisk.zip dist/FlexibleEsimTransfer-Zygisk.zip.sha256
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$version" \
+              --notes-file RELEASE_NOTES.md --draft=false --prerelease=false --latest
           fi
-          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag")
-          if jq -e --arg ref "refs/tags/$tag" 'any(.[]; .ref == $ref)' <<<"$refs" >/dev/null; then
-            gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" --method PATCH -f "sha=$GITHUB_SHA" -F force=true
-          else
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" --method POST -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA"
-          fi
-          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber \
-            dist/FlexibleEsimTransfer.apk dist/FlexibleEsimTransfer.apk.sha256 \
-            dist/FlexibleEsimTransfer-Zygisk.zip dist/FlexibleEsimTransfer-Zygisk.zip.sha256
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$version" \
-            --notes-file RELEASE_NOTES.md --draft=false --prerelease=false --latest
           # GITHUB_TOKEN release writes do not trigger release-event workflows.
           gh workflow run distribute-release.yml --repo "$GITHUB_REPOSITORY" --ref main

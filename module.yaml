@@ -1,0 +1,9 @@
+schemaVersion: 1
+id: flexible_esim_transfer
+name: Flexible eSIM Transfer
+summary: Route native eSIM transfers and downloads to your chosen eUICC.
+description: README.md
+compatibility:
+  androidMinApi: 33
+release:
+  assetPattern: FlexibleEsimTransfer-Zygisk.zip

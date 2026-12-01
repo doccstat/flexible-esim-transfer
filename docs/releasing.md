@@ -20,6 +20,9 @@ releases are mirrored to the listing repository
    **64 lowercase hexadecimal SHA-256 digest**, not the APK checksum.
 5. Add `LSPOSED_RELEASE_TOKEN`, a credential with Contents write access to the
    listing repository. The source repository's `GITHUB_TOKEN` cannot write there.
+6. Enable **Settings → General → Releases → Enable release immutability** on
+   the release repositories before publishing new versions. This setting does
+   not make older releases immutable.
 
 The private key and its base64 representation are secrets. Keep a durable copy
 and use the same key for every update. The workflows never create keys.
@@ -30,6 +33,15 @@ assume an uninstall is needed on systems with explicitly modified signature chec
 Export diagnostics and retain settings before any deliberately chosen data-losing
 migration. Release tooling never uninstalls an app or operates on SIM profiles.
 The ZIP is independent of APK installation/signing and needs no companion APK.
+
+### KernelSU catalog
+
+The root `module.yaml` lists `flexible_esim_transfer`, uses the English README
+as its single-language description, and selects `FlexibleEsimTransfer-Zygisk.zip`
+from the paired release. After publishing a new immutable release, install the
+KernelSU Modules App on the source repository and use **Precheck → Submit** in
+[the Developer Portal](https://developers.kernelsu.org). First listing needs
+maintainer approval; later valid releases are indexed automatically.
 
 ## Publication
 
@@ -49,18 +61,26 @@ The ZIP is independent of APK installation/signing and needs no companion APK.
   safe archive layout, licenses and checksum. A missing artifact/key/pin or failed
   check stops publication. ZIP checksums are not APK-style signatures.
 - The stable tag is **`versionCode-versionName`**; the current source declares
-  **`13-0.5.5`**. A later push with the same declared version replaces that tag's
-  source release and assets. Deliberately bump both values for a new app update.
+  **`13-0.5.5`**. Both publishers leave an already published tag and its assets
+  intact, including older mutable releases. For a new release, choose an unused
+  `versionName` and a `versionCode` greater than every published release's code,
+  including prereleases. Both workflows check the complete paginated release
+  history using the `versionCode-versionName` tag convention; malformed published
+  tags stop publication. Versions are never bumped automatically.
 - The distribution workflow resolves **GitHub Latest**, downloads those exact
-  APK and ZIP assets, rechecks their checksums/identity/version, and creates or replaces
-  the same stable listing release. It has no signing key and does not rebuild.
-  Source publication dispatches distribution explicitly because `GITHUB_TOKEN`
-  release writes do not trigger release-event workflows.
+  APK and ZIP assets, rechecks their checksums/identity/version, and publishes
+  the matching stable listing release only if not already published. It has no
+  signing key and does not rebuild. Source publication dispatches distribution
+  explicitly, including on a same-version rerun so a failed mirror can recover:
+  `GITHUB_TOKEN` release writes do not trigger release-event workflows.
 - Both publishers stage uploads as drafts and publish only after all four assets
-  upload successfully. A failed upload leaves a draft for an explicit workflow
-  rerun, rather than exposing a partly replaced pair.
+  upload successfully. A failed upload leaves an unpublished draft for an explicit
+  workflow rerun. Only draft uploads may be replaced on a retry. Source drafts
+  and existing tags must point to the build commit; tags are never moved. If the
+  source changed since a draft was created, choose a new version instead.
 - Signing/distribution share a concurrency group. An old source build checks
-  the current `main` SHA before publishing, so it cannot overwrite a newer push.
+  the current `main` SHA before publishing and skips a superseded build.
+  Publication decisions and failures are recorded in the Actions job log.
 
 Pull requests run the same build checks without credentials and upload an
 unsigned APK plus the standalone ZIP/checksum. Workflow actions and Gradle's wrapper/distribution are
